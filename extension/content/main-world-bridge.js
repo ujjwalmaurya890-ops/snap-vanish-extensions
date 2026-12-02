@@ -4,15 +4,15 @@
  * are deliberately left untouched. A preview video must carry the same camera
  * source as an outgoing sender before it can be used to build the effect.
  *
- * The DOM event channel is visible to the meeting page; its token is diagnostic,
- * not authentication. Never send camera pixels or device identifiers over it.
+ * The DOM event channel is visible to the meeting page and is not an
+ * authentication boundary. Validate every command and never send camera pixels
+ * or device identifiers over it.
  */
 (() => {
   if (window.__snapVanishMainBridgeInstalled) return;
   window.__snapVanishMainBridgeInstalled = true;
 
   const TAG = "[snap-vanish/bridge]";
-  const TOKEN = `svb-${Math.random().toString(36).slice(2, 10)}`;
   const CANVAS_ID = "snap-vanish-rtc-canvas";
   const peerConnections = new Set();
   const cameraSources = new WeakMap();
@@ -384,24 +384,36 @@
   // video preview; no DOM marker or track ID is trusted across worlds.
   window.addEventListener("snap-vanish:bridge-cmd", async (event) => {
     const detail = event?.detail ?? {};
-    const { requestId, action, token } = detail;
-    if (!action) return;
-    let response = { ok: false, reason: "unknown-action" };
+    const { requestId, action } = detail;
+    const allowedActions = new Set([
+      "CHECK_CAMERA_PREVIEW", "HELLO", "PING_BRIDGE",
+      "ATTACH_PROCESSED_STREAM", "RESTORE_ORIGINAL_TRACK",
+    ]);
+    if (
+      !requestId || typeof requestId !== "string" || requestId.length > 96 ||
+      !allowedActions.has(action)
+    ) return;
+    let response = { ok: false, reason: "invalid-request" };
     try {
       if (action === "CHECK_CAMERA_PREVIEW") {
-        response = { ok: previewSources(event.target).size > 0 };
-      } else if (action === "HELLO" || (action === "PING_BRIDGE" && token === TOKEN)) {
+        response = { ok: event.target?.tagName === "VIDEO" && previewSources(event.target).size > 0 };
+      } else if (action === "HELLO" || action === "PING_BRIDGE") {
         const sources = event.target?.tagName === "VIDEO" ? previewSources(event.target) : null;
         const senders = collectCameraSenders(sources);
         response = {
-          ok: true, token: TOKEN, sendersCount: senders.length,
+          ok: true, sendersCount: senders.length,
           mode: swappedSenders.size ? "webrtc-sender" : "dom-overlay",
           videoSettings: firstVideoSettings(sources), canvasAttached: swappedSenders.size > 0,
         };
       } else if (action === "ATTACH_PROCESSED_STREAM") {
         const requestedGeneration = generation;
         const preview = event.target;
-        response = await enqueue(() => attachProcessedStream(detail, preview, requestedGeneration));
+        if (detail.fps !== undefined &&
+            (!Number.isFinite(detail.fps) || detail.fps < 1 || detail.fps > 30)) {
+          response = { ok: false, reason: "invalid-frame-rate" };
+        } else {
+          response = await enqueue(() => attachProcessedStream(detail, preview, requestedGeneration));
+        }
       } else if (action === "RESTORE_ORIGINAL_TRACK") {
         generation += 1;
         response = await enqueue(restoreOriginalCameraTracks);
@@ -421,7 +433,6 @@
 
   Object.defineProperty(window, "__snapVanishBridge", {
     value: Object.freeze({
-      get token() { return TOKEN; },
       get state() {
         return {
           peerConnections: livePeerConnections().length,

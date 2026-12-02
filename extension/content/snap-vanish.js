@@ -33,6 +33,7 @@
   const MAX_PARTICLES = 12000;
   const LOW_POWER_PARTICLES = 5500;
   const KEEPALIVE_INTERVAL_MS = 125;
+  const MAX_AUDIO_TRANSIENT_MS = 90;
   const CAPTURE_MAX_W = 1280;
   const CAPTURE_MAX_H = 720;
 
@@ -85,7 +86,6 @@
     restoreError: null,
     renderError: null,
     mutedByExtension: false,
-    bridgeToken: null,
     busy: false,
     // Initialised here (not only in applySettings) so a vanish before the
     // first storage read can never dereference an undefined accent colour.
@@ -963,8 +963,12 @@
   let lastKeepAliveAt = 0;
 
   function stopLoop() {
-    if (rafId) cancelAnimationFrame(rafId);
+    if (rafId) {
+      if (rafIsTimeout) window.clearTimeout(rafId);
+      else cancelAnimationFrame(rafId);
+    }
     rafId = 0;
+    rafIsTimeout = false;
   }
 
   function totalDurationMs() {
@@ -987,10 +991,26 @@
     return ok;
   }
 
+  let rafIsTimeout = false;
+  function scheduleNextTick() {
+    if (state.cfg.pauseWhenHidden && document.hidden) {
+      rafIsTimeout = true;
+      rafId = window.setTimeout(() => tick(performance.now()), KEEPALIVE_INTERVAL_MS);
+    } else {
+      rafIsTimeout = false;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
   function tick(now) {
     rafId = 0;
     if (state.cfg.pauseWhenHidden && document.hidden) {
-      rafId = requestAnimationFrame(tick);
+      // Do not advance an animation in a background tab, but keep a vanished
+      // sender canvas producing frames so WebRTC does not stall.
+      if (state.engineState === "vanished" && state.interceptionMode === "webrtc-sender") {
+        renderTick(1);
+        scheduleNextTick();
+      }
       return;
     }
 
@@ -999,7 +1019,7 @@
       const t = animFrom + (animTo - animFrom) * k;
       renderTick(t);
       if (k < 1) {
-        rafId = requestAnimationFrame(tick);
+        scheduleNextTick();
         return;
       }
       finishTransition();
@@ -1014,12 +1034,12 @@
         lastKeepAliveAt = now;
         renderTick(1);
       }
-      rafId = requestAnimationFrame(tick);
+      scheduleNextTick();
     }
   }
 
   function startLoop() {
-    if (!rafId) rafId = requestAnimationFrame(tick);
+    if (!rafId) scheduleNextTick();
   }
 
   /* ================================================================== *
@@ -1032,7 +1052,7 @@
   window.addEventListener("snap-vanish:bridge-ack", (ev) => {
     const d = ev && ev.detail ? ev.detail : {};
     const entry = bridgePending.get(d.requestId);
-    if (!entry) return;
+    if (!entry || d.action !== entry.action) return;
     bridgePending.delete(d.requestId);
     window.clearTimeout(entry.timer);
     entry.resolve(d);
@@ -1045,7 +1065,7 @@
         bridgePending.delete(requestId);
         resolve({ ok: false, mode: "dom-overlay", sendersCount: 0, reason: "timeout" });
       }, timeoutMs);
-      bridgePending.set(requestId, { resolve, timer });
+      bridgePending.set(requestId, { resolve, timer, action });
       try {
         target.dispatchEvent(
           new CustomEvent("snap-vanish:bridge-cmd", {
@@ -1053,7 +1073,6 @@
             detail: {
               requestId,
               action,
-              token: state.bridgeToken ?? undefined,
               ...extra,
             },
           }),
@@ -1069,7 +1088,6 @@
   async function handshakeBridge(video = null) {
     const hello = await bridgeRequest("HELLO", {}, BRIDGE_TIMEOUT_MS, video || window);
     if (!hello || !hello.ok) return null;
-    state.bridgeToken = hello.token;
     state.sendersCount = hello.sendersCount ?? 0;
     return hello;
   }
@@ -1101,6 +1119,8 @@
   let audioGateError = null;
   let audioFloorDb = -60;
   let lastOnsetAt = null;
+  let audioBurstStartedAt = null;
+  let audioBurstInvalidated = false;
 
   function ensureAudioContext() {
     if (audioCtx && audioCtx.state !== "closed") return audioCtx;
@@ -1234,8 +1254,25 @@
     for (let i = 0; i < audioBuf.length; i++) sum += audioBuf[i] * audioBuf[i];
     const db = 20 * Math.log10(Math.sqrt(sum / audioBuf.length) + 1e-9);
     const jump = db - audioFloorDb;
+    const threshold = state.cfg.audio?.sensitivityDb || 12;
     if (jump < 3) audioFloorDb += (db - audioFloorDb) * 0.04;
-    if (jump >= (state.cfg.audio?.sensitivityDb || 12)) lastOnsetAt = now;
+    if (jump >= threshold) {
+      // Only an active, short transient can confirm a visual candidate. Once a
+      // burst is too long, do not treat its later frames as fresh onsets.
+      if (audioBurstStartedAt === null) {
+        audioBurstStartedAt = now;
+        lastOnsetAt = now;
+        audioBurstInvalidated = false;
+      } else if (now - audioBurstStartedAt > MAX_AUDIO_TRANSIENT_MS) {
+        audioBurstInvalidated = true;
+        lastOnsetAt = null;
+      }
+      if (audioBurstInvalidated) lastOnsetAt = null;
+    } else {
+      lastOnsetAt = null;
+      audioBurstStartedAt = null;
+      audioBurstInvalidated = false;
+    }
     return lastOnsetAt;
   }
 
@@ -1253,6 +1290,8 @@
     audioBuf = null;
     audioFloorDb = -60;
     lastOnsetAt = null;
+    audioBurstStartedAt = null;
+    audioBurstInvalidated = false;
     if (audioCtx && audioCtx.state !== "closed") {
       void audioCtx.close().catch(() => {});
     }
@@ -1422,7 +1461,13 @@
     let maxRecent = 0;
     for (const s of snapHistory) if (s.d > maxRecent) maxRecent = s.d;
 
-    if (maxRecent >= 26 && d <= (state.cfg.gesture?.calibratedCollapseThresholdMm || 12)) {
+    const sensitivity = Math.max(0, Math.min(100,
+      state.cfg.gesture?.sensitivity ?? state.cfg.sensitivity ?? 62)) / 100;
+    const strictness = sensitivity;
+    const farThreshold = 26 * (1.04 + strictness * 0.11);
+    const nearThreshold = (state.cfg.gesture?.calibratedCollapseThresholdMm || 12) *
+      (1.35 - strictness * 0.55);
+    if (maxRecent >= farThreshold && d <= nearThreshold) {
       pendingVisualSnapAt = now;
     }
     if (pendingVisualSnapAt === null) return false;
@@ -2215,6 +2260,10 @@
       if (state.cfg.pauseWhenHidden) {
         releaseAudio();
         if (handModelBackend === "offscreen") releaseHandModel();
+        if (state.engineState === "vanished" && state.interceptionMode === "webrtc-sender") {
+          stopLoop();
+          startLoop();
+        }
       }
       return;
     }
@@ -2222,6 +2271,7 @@
     audioGateError = null;
     videoCacheDirty = true;
     scheduleRectSync();
+    stopLoop();
     startLoop();
     scheduleDetection();
   });

@@ -203,6 +203,11 @@ function SnapStageImpl({
     from: 0,
     to: 0,
   });
+  // Signal effects must not replay an already-consumed command when callbacks
+  // or settings change identity during a render.
+  const lastSnapSignalRef = useRef(0);
+  const lastRestoreSignalRef = useRef(0);
+  const lastEmergencySignalRef = useRef(0);
 
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<SnapStatus>("idle");
@@ -986,15 +991,24 @@ function SnapStageImpl({
   }, [fire, emergencyRestore]);
 
   useEffect(() => {
-    if (snapSignal > 0) fire();
+    if (snapSignal > 0 && lastSnapSignalRef.current !== snapSignal) {
+      lastSnapSignalRef.current = snapSignal;
+      fire();
+    }
   }, [snapSignal, fire]);
 
   useEffect(() => {
-    if (restoreSignal > 0) fire("restore");
+    if (restoreSignal > 0 && lastRestoreSignalRef.current !== restoreSignal) {
+      lastRestoreSignalRef.current = restoreSignal;
+      fire("restore");
+    }
   }, [restoreSignal, fire]);
 
   useEffect(() => {
-    if (emergencySignal > 0) emergencyRestore();
+    if (emergencySignal > 0 && lastEmergencySignalRef.current !== emergencySignal) {
+      lastEmergencySignalRef.current = emergencySignal;
+      emergencyRestore();
+    }
   }, [emergencySignal, emergencyRestore]);
 
   const statusCopy = !liveCameraActive && status === "idle"

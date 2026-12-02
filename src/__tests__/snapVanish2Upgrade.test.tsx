@@ -429,6 +429,26 @@ describe("Snap Vanish 2.0 — Comprehensive Unit, Integration, DOM & Build Suite
       container.remove();
     });
 
+    it("handles Emergency Restore without a repeated analytics/render loop", async () => {
+      (globalThis as Record<string, unknown>).chrome = { runtime: {
+        id: "test-extension",
+        sendMessage: (_msg: { type: string }, callback: (value: unknown) => void) => callback({ ok: true }),
+      } };
+      const setItem = vi.spyOn(Storage.prototype, "setItem");
+      try {
+        await act(async () => { root.render(<App />); await new Promise((r) => setTimeout(r, 25)); });
+        setItem.mockClear();
+        const restore = [...container.querySelectorAll("button")]
+          .find((button) => button.textContent?.trim() === "Emergency Restore");
+        expect(restore).toBeTruthy();
+        await act(async () => restore?.click());
+        expect(setItem.mock.calls.filter(([key]) => key === "snap_vanish_analytics_v2").length).toBeLessThan(5);
+      } finally {
+        setItem.mockRestore();
+        delete (globalThis as Record<string, unknown>).chrome;
+      }
+    });
+
     it("describes meeting transmission and keeps onboarding's effect preview local", async () => {
       const sent: string[] = [];
       (globalThis as Record<string, unknown>).chrome = { runtime: {

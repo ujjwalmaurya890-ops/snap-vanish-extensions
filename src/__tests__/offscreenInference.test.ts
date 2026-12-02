@@ -84,6 +84,18 @@ describe("extension-origin local inference", () => {
     expect(h.api.count()).toBe(0);
   });
 
+  it("rejects decoded frames larger than the documented 256-pixel edge cap", async () => {
+    const h = harness();
+    await h.api.startHandModel(2, 0.62);
+    h.bitmap.width = 320;
+    expect(await h.api.inferHandFrame(2, jpeg, 1)).toMatchObject({
+      ok: false,
+      reason: "invalid-frame-size",
+    });
+    expect(h.bitmap.close).toHaveBeenCalledOnce();
+    expect(h.create.mock.results[0].value).toBeDefined();
+  });
+
   it("does not let a stale decode failure release a newer tab model", async () => {
     const h = harness();
     await h.api.startHandModel(1, 0.62);

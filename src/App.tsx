@@ -137,6 +137,11 @@ export function App() {
     currentDb: number;
     floorDb: number;
   }>({ active: false, levelPercent: 0, currentDb: -90, floorDb: -60 });
+  const activePresetIdRef = useRef(activePresetId);
+  const liveCameraActiveRef = useRef(liveCameraInfo.active);
+  const reportedStageStatusRef = useRef<SnapStatus>("idle");
+  activePresetIdRef.current = activePresetId;
+  liveCameraActiveRef.current = liveCameraInfo.active;
 
   useEffect(() => {
     let mounted = true;
@@ -340,36 +345,30 @@ export function App() {
     settings.recordActivityHistory,
   ]);
 
-  const handleStageStatus = useCallback(
-    (next: SnapStatus) => {
-      setStatus(next);
-      if (next === "gone") {
-        const nextAnalytics = recordAnalyticsEvent({
-          type: "vanish_activated",
-          effect: settings.effect,
-          presetId: activePresetId,
-          source: liveCameraInfo.active ? "gesture" : "manual",
-          enabled: settings.recordActivityHistory,
-        });
-        setAnalytics(nextAnalytics);
-      } else if (next === "idle") {
-        const nextAnalytics = recordAnalyticsEvent({
-          type: "restore_completed",
-          effect: settings.effect,
-          presetId: activePresetId,
-          source: "manual",
-          enabled: settings.recordActivityHistory,
-        });
-        setAnalytics(nextAnalytics);
-      }
-    },
-    [
-      activePresetId,
-      liveCameraInfo.active,
-      settings.effect,
-      settings.recordActivityHistory,
-    ],
-  );
+  const handleStageStatus = useCallback((next: SnapStatus) => {
+    if (reportedStageStatusRef.current === next) return;
+    reportedStageStatusRef.current = next;
+    setStatus(next);
+    const currentSettings = settingsRef.current;
+    const presetId = activePresetIdRef.current;
+    if (next === "gone") {
+      setAnalytics(recordAnalyticsEvent({
+        type: "vanish_activated",
+        effect: currentSettings.effect,
+        presetId,
+        source: liveCameraActiveRef.current ? "gesture" : "manual",
+        enabled: currentSettings.recordActivityHistory,
+      }));
+    } else if (next === "idle") {
+      setAnalytics(recordAnalyticsEvent({
+        type: "restore_completed",
+        effect: currentSettings.effect,
+        presetId,
+        source: "manual",
+        enabled: currentSettings.recordActivityHistory,
+      }));
+    }
+  }, []);
 
   const handleSelectPreset = useCallback(
     (preset: EffectPreset) => {

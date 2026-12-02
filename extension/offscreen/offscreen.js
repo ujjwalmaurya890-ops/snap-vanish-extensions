@@ -173,7 +173,7 @@ async function inferHandFrame(tabId, dataUrl, timestamp) {
     for (let i = 0; i < bytes.length; i += 1) buffer[i] = bytes.charCodeAt(i);
     bitmap = await createImageBitmap(new Blob([buffer], { type: "image/jpeg" }));
     if (handModels.get(tabId) !== record) return { ok: false, reason: "cancelled" };
-    if (bitmap.width > 320 || bitmap.height > 320) return { ok: false, reason: "invalid-frame-size" };
+    if (bitmap.width > 256 || bitmap.height > 256) return { ok: false, reason: "invalid-frame-size" };
     record.timestamp = Math.max(record.timestamp + 1, Math.floor(Number.isFinite(timestamp) ? timestamp : 0));
     const result = record.model.detectForVideo(bitmap, record.timestamp);
     return { ok: true, landmarks: result?.landmarks || [], worldLandmarks: result?.worldLandmarks || [] };

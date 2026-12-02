@@ -60,6 +60,7 @@ export default function CalibrationModal({
   const [syntheticMode, setSyntheticMode] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [handInFrame, setHandInFrame] = useState(false);
+  const handInFrameRef = useRef(false);
   const [recordedSnaps, setRecordedSnaps] = useState<
     Array<{ minDistanceMm: number; velocityMmPerSec: number }>
   >([]);
@@ -80,21 +81,30 @@ export default function CalibrationModal({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const handServiceRef = useRef(new HandLandmarkService());
-  const audioEngineRef = useRef(new LiveAudioConfirmationEngine());
-  const detectorRef = useRef(
-    new SnapGestureDetector({
+  const handServiceRef = useRef<HandLandmarkService | null>(null);
+  const audioEngineRef = useRef<LiveAudioConfirmationEngine | null>(null);
+  const detectorRef = useRef<SnapGestureDetector | null>(null);
+  handServiceRef.current ??= new HandLandmarkService();
+  audioEngineRef.current ??= new LiveAudioConfirmationEngine();
+  detectorRef.current ??= new SnapGestureDetector({
+    ...settings.gesture,
+    requireAudioConfirm: false,
+    cooldownMs: 700,
+  });
+
+  useEffect(() => {
+    detectorRef.current!.updateSettings({
       ...settings.gesture,
       requireAudioConfirm: false,
       cooldownMs: 700,
-    }),
-  );
+    });
+  }, [settings.gesture]);
 
   const stopHardware = useCallback(() => {
     cameraGenerationRef.current += 1;
     cameraStartingRef.current = false;
     setCameraStarting(false);
-    handServiceRef.current.dispose();
+    handServiceRef.current!.dispose();
     const vid = videoRef.current;
     if (vid && vid.srcObject) {
       for (const tr of (vid.srcObject as MediaStream).getTracks()) {
@@ -106,7 +116,7 @@ export default function CalibrationModal({
       }
       vid.srcObject = null;
     }
-    audioEngineRef.current.stop();
+    audioEngineRef.current!.stop();
     setCameraActive(false);
   }, []);
 
@@ -117,13 +127,15 @@ export default function CalibrationModal({
       setRecordedSnaps([]);
       setCameraError(null);
       setSyntheticMode(false);
+      handInFrameRef.current = false;
+      setHandInFrame(false);
       setAudioTested(false);
       setAudioPeakDeltaDb(null);
     }
   }, [open, stopHardware]);
 
   useEffect(() => {
-    const svc = handServiceRef.current;
+    const svc = handServiceRef.current!;
     return () => {
       stopHardware();
       svc.dispose();
@@ -190,7 +202,7 @@ export default function CalibrationModal({
         if (vid.srcObject === stream) vid.srcObject = null;
         return;
       }
-      const res = await handServiceRef.current.initialize({ minConfidence: 0.55 });
+      const res = await handServiceRef.current!.initialize({ minConfidence: 0.55 });
       if (!isCurrent() || res.cancelled) return;
       if (!res.ok) {
         stopHardware();
@@ -225,7 +237,7 @@ export default function CalibrationModal({
           ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
           ctx.restore();
 
-          ctx.strokeStyle = handInFrame
+          ctx.strokeStyle = handInFrameRef.current
             ? "rgba(16, 185, 129, 0.75)"
             : "rgba(240, 98, 58, 0.65)";
           ctx.lineWidth = 2;
@@ -238,11 +250,14 @@ export default function CalibrationModal({
           );
           ctx.setLineDash([]);
 
-          if (handServiceRef.current.currentStatus === "ready") {
-            const inf = handServiceRef.current.detectVideoFrame(vid, now);
+          if (handServiceRef.current!.currentStatus === "ready") {
+            const inf = handServiceRef.current!.detectVideoFrame(vid, now);
             if (inf.handDetected && inf.landmarks) {
-              setHandInFrame(true);
-              const evalRes = detectorRef.current.evaluateLandmarks(
+              if (!handInFrameRef.current) {
+                handInFrameRef.current = true;
+                setHandInFrame(true);
+              }
+              const evalRes = detectorRef.current!.evaluateLandmarks(
                 inf.landmarks,
                 now,
                 {
@@ -286,8 +301,11 @@ export default function CalibrationModal({
                 });
               }
             } else {
-              setHandInFrame(false);
-              detectorRef.current.notifyNoHand(now);
+              if (handInFrameRef.current) {
+                handInFrameRef.current = false;
+                setHandInFrame(false);
+              }
+              detectorRef.current!.notifyNoHand(now);
             }
           }
         }
@@ -296,7 +314,7 @@ export default function CalibrationModal({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [open, cameraActive, step, handInFrame, computeRecommendation]);
+  }, [open, cameraActive, step, computeRecommendation]);
 
   const runSyntheticSnapSample = () => {
     const det = new SnapGestureDetector({
@@ -331,7 +349,7 @@ export default function CalibrationModal({
   };
 
   const runAudioVerification = () => {
-    const res = audioEngineRef.current.runSyntheticTransientTest(
+    const res = audioEngineRef.current!.runSyntheticTransientTest(
       settings.audio.sensitivityDb,
     );
     setAudioTested(res.confirmed);
@@ -621,7 +639,7 @@ export default function CalibrationModal({
                     </div>
                     <div className="text-[11.5px] text-[#8b92a5]">
                       {audioTested
-                        ? `Verified transient detector (+${audioPeakDeltaDb} dB above adaptive floor)`
+                        ? `Synthetic threshold check passed (+${audioPeakDeltaDb} dB in generated samples)`
                         : "Recommended for meetings where you gesture frequently"}
                     </div>
                   </div>
@@ -633,7 +651,7 @@ export default function CalibrationModal({
                     onClick={runAudioVerification}
                   >
                     <Volume2 className="h-3.5 w-3.5" />
-                    Test Transient Gate
+                    Run Synthetic Threshold Check
                   </Button>
                   <Button
                     size="sm"
@@ -644,6 +662,9 @@ export default function CalibrationModal({
                   </Button>
                 </div>
               </div>
+              <p className="text-[11.5px] text-[#8b92a5]">
+                This check uses generated samples only; it does not open your microphone or verify real-room snap detection.
+              </p>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => setStep(3)}>
                   Back

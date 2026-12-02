@@ -25,6 +25,7 @@ function audioStream() {
   return { track, stream: { getTracks: () => [track], getAudioTracks: () => [track] } };
 }
 
+let fakeAudioSample = 0.2;
 class FakeAudioContext {
   state: AudioContextState = "running";
   currentTime = 0;
@@ -36,7 +37,7 @@ class FakeAudioContext {
     return { type: "", frequency: { value: 0 }, Q: { value: 0 }, connect: (node: unknown) => node, disconnect: vi.fn() };
   }
   createAnalyser() {
-    return { fftSize: 0, getFloatTimeDomainData: (buf: Float32Array) => buf.fill(0.2), disconnect: vi.fn() };
+    return { fftSize: 0, getFloatTimeDomainData: (buf: Float32Array) => buf.fill(fakeAudioSample), disconnect: vi.fn() };
   }
 }
 
@@ -63,7 +64,7 @@ function contentHarness(getUserMedia: (...args: any[]) => Promise<any>, withAudi
   });
   expect(contentSource).toContain(marker);
   const instrumented = contentSource.replace(marker, `${marker}
-  window.__audioTest = { ensureAudioGate, releaseAudio, evaluateHandSnap, applySettings,
+  window.__audioTest = { ensureAudioGate, releaseAudio, evaluateHandSnap, pollAudioOnset, applySettings,
     mutePlatformForVanish, togglePlatformMicByRequest, triggerGestureAction, snapshotState, emergencyRestore, teardown, startTransition,
     setRestoreError: (value) => { state.restoreError = value; },
     setTestModel: (value) => { handLandmarker = value; handModelBackend = "in-page"; handModelReady = true; } };`);
@@ -75,12 +76,14 @@ const windows: ReturnType<typeof contentHarness>[] = [];
 const originalMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
 const originalAudioContext = Object.getOwnPropertyDescriptor(window, "AudioContext");
 function setup(gum: (...args: any[]) => Promise<any>, audioContext = true) {
+  fakeAudioSample = 0.2;
   const h = contentHarness(gum, audioContext);
   windows.push(h);
   return h;
 }
 afterEach(() => {
   for (const h of windows.splice(0)) h.dom.window.close();
+  fakeAudioSample = 0.2;
   if (originalMediaDevices) Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
   else Reflect.deleteProperty(navigator, "mediaDevices");
   if (originalAudioContext) Object.defineProperty(window, "AudioContext", originalAudioContext);
@@ -138,6 +141,39 @@ describe("in-call microphone and mute safety", () => {
     expect(visualSnap(h.api)).toBe(true);
     h.api.releaseAudio();
     expect(fixture.track.stop).toHaveBeenCalledOnce();
+  });
+
+  it("does not reuse an earlier sound after the transient has ended", async () => {
+    const h = setup(async () => audioStream().stream);
+    expect(await h.api.ensureAudioGate()).toBe(true);
+    expect(h.api.pollAudioOnset(800)).toBe(800);
+    fakeAudioSample = 0;
+    expect(h.api.pollAudioOnset(850)).toBeNull();
+    expect(visualSnap(h.api, 1000)).toBe(false);
+  });
+
+  it("does not classify sustained loud audio as repeated fresh transients", async () => {
+    const h = setup(async () => audioStream().stream);
+    expect(await h.api.ensureAudioGate()).toBe(true);
+    expect(h.api.pollAudioOnset(800)).toBe(800);
+    expect(h.api.pollAudioOnset(900)).toBeNull();
+    expect(h.api.pollAudioOnset(950)).toBeNull();
+    fakeAudioSample = 0;
+    expect(h.api.pollAudioOnset(1000)).toBeNull();
+    fakeAudioSample = 0.2;
+    expect(h.api.pollAudioOnset(1050)).toBe(1050);
+  });
+
+  it("uses the configured gesture strictness in the in-call collapse thresholds", () => {
+    const h = setup(async () => audioStream().stream);
+    h.api.applySettings({ gesture: { detectionMode: "gesture-only", sensitivity: 0 } });
+    const far = landmarks(0.04);
+    const near = landmarks(0.011);
+    h.api.evaluateHandSnap(far, far, 1000);
+    expect(h.api.evaluateHandSnap(near, near, 1100)).toBe(true);
+    h.api.applySettings({ gesture: { detectionMode: "gesture-only", sensitivity: 100 } });
+    h.api.evaluateHandSnap(far, far, 4000);
+    expect(h.api.evaluateHandSnap(near, near, 4100)).toBe(false);
   });
 
   it("stops a late microphone stream after the user switches modes", async () => {

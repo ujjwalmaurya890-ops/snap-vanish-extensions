@@ -220,7 +220,7 @@ export default function SettingsView({
     const res = engine.runSyntheticTransientTest(settings.audio.sensitivityDb);
     setAudioTestFeedback(
       res.confirmed
-        ? `Transient gate verified (+${res.jumpDb} dB above adaptive noise floor at threshold +${res.thresholdDb} dB).`
+        ? `Synthetic threshold check passed (+${res.jumpDb} dB in generated samples at threshold +${res.thresholdDb} dB).`
         : `Threshold (+${res.thresholdDb} dB) exceeded synthetic burst (+${res.jumpDb} dB). Lower sensitivity threshold for quieter snaps.`,
     );
   };
@@ -871,8 +871,11 @@ export default function SettingsView({
               <div className="flex flex-col justify-center gap-2 rounded-xl border border-white/[0.07] bg-[#181b23] p-4">
                 <Button variant="secondary" onClick={runAudioTransientTest}>
                   <Volume2 className="h-4 w-4 text-[#f0623a]" />
-                  Run Audio Confirmation Test
+                  Run Synthetic Threshold Check
                 </Button>
+                <p className="text-[11.5px] text-[#8b92a5]">
+                  Uses generated quiet and transient samples; it does not access or verify your microphone or a real snap.
+                </p>
                 {audioTestFeedback && (
                   <p className="text-[11.5px] text-emerald-300">
                     {audioTestFeedback}

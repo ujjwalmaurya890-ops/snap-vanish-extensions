@@ -36,21 +36,26 @@ function harness() {
   const attachSnapshots: Array<{ width: number; height: number; drawCalls: number }> = [];
   win.addEventListener("snap-vanish:bridge-cmd", (event: any) => {
     const { action, requestId } = event.detail;
-    if (action === "CHECK_CAMERA_PREVIEW") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, ok: event.target === video } }));
-    if (action === "HELLO") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, ok: true, token: "fixture", sendersCount: 1 } }));
+    if (action === "CHECK_CAMERA_PREVIEW") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, action, ok: event.target === video } }));
+    if (action === "HELLO") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, action, ok: true, sendersCount: 1 } }));
     if (action === "ATTACH_PROCESSED_STREAM") {
       const canvas = win.document.getElementById("snap-vanish-rtc-canvas");
       attachSnapshots.push({ width: canvas.width, height: canvas.height, drawCalls: contexts.get(canvas).drawImage.mock.calls.length });
-      win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, ok: true, mode: "webrtc-sender", sendersCount: 1 } }));
+      win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, action, ok: true, mode: "webrtc-sender", sendersCount: 1 } }));
     }
-    if (action === "RESTORE_ORIGINAL_TRACK") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, ok: true, sendersCount: 0 } }));
+    if (action === "RESTORE_ORIGINAL_TRACK") win.dispatchEvent(new win.CustomEvent("snap-vanish:bridge-ack", { detail: { requestId, action, ok: true, sendersCount: 0 } }));
   });
   win.chrome = { storage: { sync: { get: async (_: unknown, cb: (data: unknown) => void) => { cb({}); return {}; } } }, runtime: { onMessage: { addListener: () => {} } } };
   expect(source).toContain(marker);
   win.eval(source.replace(marker, `${marker}
     window.__plateTest = { beginCleanPlateCapture, capturePlateTick, cancelCleanPlateCapture, clearCleanPlate,
       approveCleanPlate, showCleanPlatePreview, buildParticles, snapshotState, startTransition, applySettings, teardown,
-      captureSizeFor, syncOverlayRect, renderFrame, renderTick, finishTransition,
+      captureSizeFor, syncOverlayRect, renderFrame, renderTick, finishTransition, tick,
+      setTickState: (engineState, interceptionMode) => {
+        state.engineState = engineState;
+        state.interceptionMode = interceptionMode;
+      },
+      setRenderProbe: (probe) => { renderFrame = probe; },
       getSurfaces: () => ({ tileCanvas, tileCtx, captureCanvas, captureCtx }),
       getPlate: () => cleanPlateCanvas, getPlateContext: () => plateCtx, getPreviewVisible: () => platePreviewVisible };`));
   return {
@@ -64,6 +69,18 @@ function harness() {
 afterEach(() => { for (const dom of windows.splice(0)) dom.window.close(); vi.restoreAllMocks(); });
 
 describe("explicit in-call clean plate", () => {
+  it("keeps a hidden vanished WebRTC canvas producing frames when pauseWhenHidden is enabled", async () => {
+    const h = harness();
+    h.api.applySettings({ pauseWhenHidden: true });
+    h.api.setTickState("vanished", "webrtc-sender");
+    let rendered = 0;
+    h.api.setRenderProbe(() => { rendered += 1; return true; });
+    h.setHidden(true);
+    h.api.tick(1000);
+    expect(rendered).toBe(1);
+    await h.api.teardown();
+  });
+
   it("never captures automatically and uses a solid fallback rather than a blurred person", () => {
     const h = harness();
     expect(h.api.snapshotState()).toMatchObject({ cleanPlateStatus: "none", backgroundMethod: "solid-fallback" });
