@@ -44,12 +44,12 @@
       direction: "up",
       colorAccent: "#e5e7eb",
     },
-    "reverse-assembly": {
-      effect: "dust",
-      duration: 1.8,
-      density: 84,
-      direction: "left",
-      colorAccent: "#10b981",
+    "pixel-dissolve": {
+      effect: "pixel-dissolve",
+      duration: 1.6,
+      density: 70,
+      direction: "up",
+      colorAccent: "#ea580c",
     },
   };
 

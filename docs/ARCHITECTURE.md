@@ -14,7 +14,7 @@ The bridge observes camera tracks created through `getUserMedia` and known clone
 
 If no eligible sender is available but a usable preview exists, an overlay may cover the local self-view; it is **not** outgoing video. A hidden, transformed, or otherwise unobservable preview, a wrapped sender, a track created before injection, a site-specific media pipeline, or a failed transaction can prevent both modes. A restore can fail if the original track ended or `replaceTrack` is rejected. Status reports failures rather than assuming recovery; the user's meeting controls remain authoritative.
 
-The MAIN-world bridge and its DOM-event messages share the meeting page's environment. Their token and events coordinate requests; they are **not an authentication boundary** against a malicious or compromised page. Do not treat page-world observations as proof against the page itself.
+The MAIN-world bridge and its DOM-event messages share the meeting page's environment. The event channel is **not an authentication boundary** against a malicious or compromised page. The bridge validates action names and bounded inputs, correlates acknowledgements by request ID and action, and still rechecks camera provenance before replacement; these checks reduce malformed or accidental requests, not hostile-page authority. Do not treat page-world observations as proof against the page itself.
 
 ## Detection, audio and lifecycle
 

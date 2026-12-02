@@ -144,6 +144,18 @@ describe("camera-only transactional WebRTC bridge", () => {
     expect(h.processed.stop).toHaveBeenCalledOnce();
   });
 
+  it("bounds bridge command inputs and no longer exposes a diagnostic token", async () => {
+    const h = setup();
+    const camera = await h.acquire(new Track("camera"));
+    const sender = new Sender(camera);
+    h.pc.senders = [sender];
+    const video = h.preview(camera);
+    expect(h.win.__snapVanishBridge.token).toBeUndefined();
+    const rejected = await h.send("ATTACH_PROCESSED_STREAM", video, { fps: 31 });
+    expect(rejected).toMatchObject({ ok: false, reason: "invalid-frame-rate" });
+    expect(sender.track).toBe(camera);
+  });
+
   it("fails closed for remote previews, unknown sources, and legacy display capture", async () => {
     const h = setup();
     const legacyScreen = await h.acquire(new Track("legacy-screen"), {

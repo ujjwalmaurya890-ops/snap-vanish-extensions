@@ -72,6 +72,20 @@ function button(label: string) {
 }
 
 describe("Studio camera lifecycle", () => {
+  it("consumes each emergency signal once even when the parent status callback rerenders", async () => {
+    function EmergencyHost() {
+      const [calls, setCalls] = useState(0);
+      return <>
+        <span data-testid="emergency-calls">{calls}</span>
+        <SnapStage enabled duration={1} direction="right" sensitivity={60}
+          snapSignal={0} restoreSignal={0} emergencySignal={1} sound={false}
+          onStatus={() => setCalls((count) => count + 1)} />
+      </>;
+    }
+    await act(async () => root.render(<EmergencyHost />));
+    expect(container.querySelector('[data-testid="emergency-calls"]')?.textContent).toBe("1");
+  });
+
   it("keeps an internally started camera on, then initializes when Manual switches to automatic", async () => {
     const { track, stream } = camera();
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: vi.fn(async () => stream) } });

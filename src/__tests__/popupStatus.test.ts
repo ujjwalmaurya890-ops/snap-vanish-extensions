@@ -87,6 +87,28 @@ describe("popup status and keyboard controls", () => {
     expect(h.messages.map((m) => m.type)).not.toContain("APPROVE_CLEAN_PLATE");
   });
 
+  it("round-trips Voxel Dissolve and applies popup strictness changes to detection", () => {
+    const h = popup(baseState);
+    const preset = h.element("preset-select") as HTMLSelectElement;
+    preset.value = "pixel-dissolve";
+    preset.dispatchEvent(new h.win.Event("change", { bubbles: true }));
+    expect(h.messages).toContainEqual(expect.objectContaining({
+      type: "SETTINGS_CHANGED",
+      payload: expect.objectContaining({ effect: "pixel-dissolve" }),
+    }));
+
+    const strictness = h.element("sens-range") as HTMLInputElement;
+    strictness.value = "74";
+    strictness.dispatchEvent(new h.win.Event("input", { bubbles: true }));
+    expect(h.messages).toContainEqual(expect.objectContaining({
+      type: "SETTINGS_CHANGED",
+      payload: expect.objectContaining({
+        sensitivity: 74,
+        gesture: expect.objectContaining({ sensitivity: 74 }),
+      }),
+    }));
+  });
+
   it("surfaces a partial emergency-restore failure", () => {
     const h = popup(baseState, { ok: false, reason: "restore-incomplete" });
     h.element("btn-restore").click();
